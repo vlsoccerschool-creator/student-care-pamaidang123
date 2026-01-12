@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบดูแลช่วยเหลือนักเรียน (ป่าไม้แดง)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font: Sarabun -->
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <!-- Babel สำหรับแปลง JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        body { font-family: 'Sarabun', sans-serif; }
+    </style>
+    
+    <!-- Import Map: แก้ไขไปใช้ Google CDN เพื่อความเสถียร -->
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.2.0",
+        "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+        "firebase/app": "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js",
+        "firebase/auth": "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js",
+        "firebase/firestore": "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js",
+        "lucide-react": "https://esm.sh/lucide-react@0.344.0?deps=react@18.2.0"
+      }
+    }
+    </script>
+</head>
+<body class="bg-slate-100 text-slate-900">
+    <div id="root" class="flex items-center justify-center min-h-screen text-slate-500">
+        กำลังโหลดระบบ... (ถ้าหน้านี้ค้างเกิน 10 วินาที ให้ตรวจสอบอินเทอร์เน็ต)
+    </div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { initializeApp } from 'firebase/app';
+        import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+        import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+        import { Users, FileText, Home, Activity, Save, Search, Clipboard, Plus, Trash2, MapPin } from 'lucide-react';
+
+        // --- 1. ตั้งค่า Firebase (ของโรงเรียนป่าไม้แดง) ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyCwoO8BWKIiLDNQAXd83589UYcoSml3huM",
+            authDomain: "pamaidang-91d7a.firebaseapp.com",
+            projectId: "pamaidang-91d7a",
+            storageBucket: "pamaidang-91d7a.firebasestorage.app",
+            messagingSenderId: "519846563035",
+            appId: "1:519846563035:web:a349c5b10d81e0fc0290fe",
+            measurementId: "G-YGEK4QS4WF"
+        };
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = 'student-care-pamaidang'; 
+
+        // --- 2. ส่วนประกอบหน้าเว็บ (Components) ---
+        
+        function App() {
+          const [user, setUser] = useState(null);
+          const [view, setView] = useState('list'); // list, form
+          const [selectedStudent, setSelectedStudent] = useState(null);
+          const [students, setStudents] = useState([]);
+          const [loading, setLoading] = useState(true);
+
+          useEffect(() => {
+            // Login แบบไม่ระบุตัวตน
+            signInAnonymously(auth).catch(err => {
+                console.error("Auth Error:", err);
+                alert("ไม่สามารถเชื่อมต่อระบบยืนยันตัวตนได้ (Auth Error): " + err.message);
+            });
+            return onAuthStateChanged(auth, setUser);
+          }, []);
+
+          useEffect(() => {
+            if (!user) return;
+            const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'students_v2'), orderBy('createdAt', 'desc'));
+            const unsubscribe = onSnapshot(q, (snapshot) => {
+              const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+              setStudents(data);
+              setLoading(false);
+            }, (error) => {
+              console.error("Error fetching data:", error);
+              setLoading(false);
+              if (error.code === 'permission-denied') {
+                  alert("ข้อผิดพลาด: สิทธิ์การเข้าถึงถูกปฏิเสธ (Permission Denied)\nกรุณาไปที่ Firebase Console > Firestore Database > Rules \nแล้วเปลี่ยนเป็น 'allow read, write: if true;'");
+              }
+            });
+            return () => unsubscribe();
+          }, [user]);
+
+          const handleSaveStudent = async (data) => {
+            if (!user) { alert("กรุณารอการเชื่อมต่อสักครู่"); return; }
+            try {
+              const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'students_v2');
+              if (selectedStudent?.id) {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'students_v2', selectedStudent.id);
+                await updateDoc(docRef, { ...data, updatedAt: serverTimestamp() });
+              } else {
+                await addDoc(colRef, { ...data, createdAt: serverTimestamp(), createdBy: user.uid });
+              }
+              setView('list');
+              setSelectedStudent(null);
+            } catch (error) {
+              console.error("Error saving:", error);
+              alert("บันทึกไม่สำเร็จ: " + error.message);
+            }
+          };
+
+          const handleDelete = async (id) => {
+            if(!confirm('ยืนยันการลบข้อมูล?')) return;
+            try {
+              await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'students_v2', id));
+            } catch (e) {
+              console.error(e);
+              alert("ลบไม่สำเร็จ: " + e.message);
+            }
+          }
+
+          if (!user) return <div className="flex h-screen items-center justify-center text-slate-500">กำลังเชื่อมต่อฐานข้อมูล...</div>;
+
+          return (
+            <div className="min-h-screen pb-10">
+              <Header />
+              <main className="max-w-6xl mx-auto p-4 md:p-6">
+                {view === 'list' && (
+                  <StudentList 
+                    students={students} 
+                    loading={loading}
+                    onAdd={() => { setSelectedStudent(null); setView('form'); }}
+                    onEdit={(s) => { setSelectedStudent(s); setView('form'); }}
+                    onDelete={handleDelete}
+                  />
+                )}
+                {view === 'form' && (
+                  <StudentForm 
+                    initialData={selectedStudent} 
+                    onSave={handleSaveStudent} 
+                    onCancel={() => { setSelectedStudent(null); setView('list'); }} 
+                  />
+                )}
+              </main>
+            </div>
+          );
+        }
+
+        const Header = () => (
+          <header className="bg-blue-800 text-white shadow-md sticky top-0 z-50">
+            <div className="max-w-6xl mx-auto px-4 py-3 flex justify-between items-center">
+              <div className="flex items-center space-x-3">
+                <div className="bg-white/10 p-2 rounded-lg"><Users size={24} /></div>
+                <div>
+                  <h1 className="text-lg font-bold">ระบบดูแลช่วยเหลือนักเรียน</h1>
+                  <p className="text-xs text-blue-200">โรงเรียนบ้านป่าไม้แดง (ชร.)</p>
+                </div>
+              </div>
+            </div>
+          </header>
+        );
+
+        const StudentList = ({ students, loading, onAdd, onEdit, onDelete }) => {
+          const [searchTerm, setSearchTerm] = useState('');
+          const filtered = students.filter(s => s.basicInfo?.fullName?.includes(searchTerm) || s.basicInfo?.studentId?.includes(searchTerm));
+
+          return (
+            <div className="space-y-6">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div className="relative w-full md:w-96">
+                  <Search className="absolute left-3 top-3 text-slate-400" size={18} />
+                  <input type="text" placeholder="ค้นหาชื่อ หรือ รหัสนักเรียน..." className="w-full pl-10 pr-4 py-2.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
+                </div>
+                <button onClick={onAdd} className="flex items-center space-x-2 bg-blue-600 text-white px-5 py-2.5 rounded-lg hover:bg-blue-700 shadow-sm transition-all w-full md:w-auto justify-center">
+                  <Plus size={20} /><span>เพิ่มข้อมูลนักเรียน</span>
+                </button>
+              </div>
+
+              {loading ? <div className="text-center py-20 text-slate-500">กำลังโหลดข้อมูล...</div> : filtered.length === 0 ? 
+                <div className="text-center py-20 bg-white rounded-xl shadow-sm border border-slate-200 text-slate-500">ยังไม่มีข้อมูลนักเรียน</div> : 
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {filtered.map(student => <StudentCard key={student.id} data={student} onClick={() => onEdit(student)} onDelete={() => onDelete(student.id)} />)}
+                </div>
+              }
+            </div>
+          );
+        };
+
+        const StudentCard = ({ data, onClick, onDelete }) => {
+          const { basicInfo = {}, screening = {} } = data;
+          const statusColor = screening.result === 'มีปัญหา' ? 'bg-red-100 text-red-700 border-red-200' : screening.result === 'เสี่ยง' ? 'bg-orange-100 text-orange-700 border-orange-200' : 'bg-green-100 text-green-700 border-green-200';
+          return (
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow p-5 cursor-pointer relative group" onClick={onClick}>
+              <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="absolute top-3 right-3 p-2 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"><Trash2 size={16} /></button>
+              <div className="flex items-start space-x-4">
+                <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center text-slate-500 font-bold text-lg">{basicInfo.fullName ? basicInfo.fullName.charAt(0) : '?'}</div>
+                <div className="flex-1">
+                  <h3 className="font-bold text-slate-800 line-clamp-1">{basicInfo.fullName || 'ไม่ระบุชื่อ'}</h3>
+                  <p className="text-sm text-slate-500 mb-2">ชั้น: {basicInfo.class || '-'} | เลขที่: {basicInfo.number || '-'}</p>
+                  <div className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${statusColor}`}>{screening.result || 'รอการคัดกรอง'}</div>
+                </div>
+              </div>
+            </div>
+          );
+        };
+
+        const StudentForm = ({ initialData, onSave, onCancel }) => {
+          const [activeTab, setActiveTab] = useState('profile');
+          const [formData, setFormData] = useState(initialData || {
+            basicInfo: { fullName: '', nickname: '', studentId: '', class: '', number: '', dob: '', address: '', phone: '' },
+            family: { fatherName: '', motherName: '', parentsStatus: 'อยู่ด้วยกัน', economicStatus: 'ปานกลาง' },
+            sdq: { emotional: 0, conduct: 0, hyper: 0, peer: 0, prosocial: 0, evaluator: 'teacher' },
+            homeVisit: { date: '', condition: 'ดี', relationship: 'อบอุ่น', helpNeeded: [] },
+            screening: { learning: 'ปกติ', health: 'ปกติ', mental: 'ปกติ', result: 'ปกติ' }
+          });
+
+          const updateField = (section, field, value) => {
+            setFormData(prev => ({ ...prev, [section]: { ...prev[section], [field]: value } }));
+          };
+
+          const tabs = [
+            { id: 'profile', label: '1. ข้อมูลพื้นฐาน', icon: <FileText size={18} /> },
+            { id: 'sdq', label: '2. SDQ', icon: <Activity size={18} /> },
+            { id: 'home', label: '3. เยี่ยมบ้าน', icon: <Home size={18} /> },
+            { id: 'screening', label: '4. สรุปคัดกรอง', icon: <Clipboard size={18} /> },
+          ];
+
+          return (
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+              <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50">
+                {tabs.map(tab => (
+                  <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={`flex items-center space-x-2 px-6 py-4 text-sm font-medium whitespace-nowrap ${activeTab === tab.id ? 'bg-white text-blue-700 border-b-2 border-blue-600' : 'text-slate-500 hover:bg-slate-100'}`}>
+                    {tab.icon}<span>{tab.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="p-6">
+                {activeTab === 'profile' && <ProfileSection data={formData} onChange={updateField} />}
+                {activeTab === 'sdq' && <SDQSection data={formData} onChange={updateField} />}
+                {activeTab === 'home' && <HomeVisitSection data={formData} onChange={updateField} />}
+                {activeTab === 'screening' && <ScreeningSection data={formData} onChange={updateField} />}
+              </div>
+              <div className="bg-slate-50 px-6 py-4 border-t border-slate-200 flex justify-end space-x-3">
+                <button onClick={onCancel} className="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-medium">ยกเลิก</button>
+                <button onClick={() => onSave(formData)} className="flex items-center space-x-2 bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 font-medium shadow-sm"><Save size={18} /><span>บันทึกข้อมูล</span></button>
+              </div>
+            </div>
+          );
+        };
+
+        const ProfileSection = ({ data, onChange }) => (
+          <div className="space-y-6">
+            <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2"><FileText className="text-blue-600"/> ข้อมูลส่วนตัว</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <Input label="ชื่อ-สกุล" value={data.basicInfo.fullName} onChange={v => onChange('basicInfo', 'fullName', v)} />
+              <Input label="ชื่อเล่น" value={data.basicInfo.nickname} onChange={v => onChange('basicInfo', 'nickname', v)} />
+              <Input label="รหัสนักเรียน" value={data.basicInfo.studentId} onChange={v => onChange('basicInfo', 'studentId', v)} />
+              <div className="grid grid-cols-2 gap-4">
+                 <Input label="ระดับชั้น" value={data.basicInfo.class} onChange={v => onChange('basicInfo', 'class', v)} />
+                 <Input label="เลขที่" value={data.basicInfo.number} onChange={v => onChange('basicInfo', 'number', v)} />
+              </div>
+              <Input label="เบอร์โทรศัพท์" value={data.basicInfo.phone} onChange={v => onChange('basicInfo', 'phone', v)} />
+            </div>
+          </div>
+        );
+
+        const SDQSection = ({ data, onChange }) => {
+            const totalScore = parseInt(data.sdq.emotional || 0) + parseInt(data.sdq.conduct || 0) + parseInt(data.sdq.hyper || 0) + parseInt(data.sdq.peer || 0);
+            return (
+              <div className="space-y-6">
+                 <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2"><Activity className="text-blue-600"/> คะแนน SDQ</h3>
+                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                   <div className="space-y-4">
+                     <ScoreInput label="1. ด้านอารมณ์ (เต็ม 10)" value={data.sdq.emotional} onChange={v => onChange('sdq', 'emotional', v)} />
+                     <ScoreInput label="2. ด้านความประพฤติ (เต็ม 10)" value={data.sdq.conduct} onChange={v => onChange('sdq', 'conduct', v)} />
+                     <ScoreInput label="3. ด้านไม่อยู่นิ่ง (เต็ม 10)" value={data.sdq.hyper} onChange={v => onChange('sdq', 'hyper', v)} />
+                     <ScoreInput label="4. เพื่อน (เต็ม 10)" value={data.sdq.peer} onChange={v => onChange('sdq', 'peer', v)} />
+                     <ScoreInput label="5. สังคม (เต็ม 10)" value={data.sdq.prosocial} onChange={v => onChange('sdq', 'prosocial', v)} />
+                   </div>
+                   <div className="bg-slate-50 p-5 rounded-lg border border-slate-200">
+                     <h4 className="font-bold text-slate-700 mb-3">แปลผลคะแนน</h4>
+                     <div className="flex justify-between items-center text-sm font-bold">
+                        <span>คะแนนรวมความยากลำบาก: {totalScore}</span>
+                        <span className={`px-2 py-0.5 rounded ${totalScore >= 20 ? 'bg-red-100 text-red-700' : totalScore >= 16 ? 'bg-orange-100 text-orange-700' : 'bg-green-100 text-green-700'}`}>
+                          {totalScore >= 20 ? 'มีปัญหา' : totalScore >= 16 ? 'เสี่ยง' : 'ปกติ'}
+                        </span>
+                     </div>
+                   </div>
+                 </div>
+              </div>
+            );
+        }
+
+        const HomeVisitSection = ({ data, onChange }) => (
+            <div className="space-y-6">
+              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2"><Home className="text-blue-600"/> บันทึกการเยี่ยมบ้าน</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Input label="วันที่เยี่ยมบ้าน" type="date" value={data.homeVisit.date} onChange={v => onChange('homeVisit', 'date', v)} />
+                <div>
+                   <label className="block text-sm font-medium text-slate-700 mb-1">สภาพที่อยู่อาศัย</label>
+                   <select className="w-full px-3 py-2 border border-slate-300 rounded-md" value={data.homeVisit.condition} onChange={e => onChange('homeVisit', 'condition', e.target.value)}>
+                     <option value="ดี">ดี / มั่นคง</option><option value="พอใช้">พอใช้</option><option value="ทรุดโทรม">ทรุดโทรม</option>
+                   </select>
+                </div>
+              </div>
+            </div>
+        );
+
+        const ScreeningSection = ({ data, onChange }) => {
+            const criteria = [ { key: 'learning', label: 'ด้านการเรียน' }, { key: 'health', label: 'ด้านสุขภาพร่างกาย' }, { key: 'mental', label: 'ด้านสุขภาพจิต' }, { key: 'economic', label: 'ด้านเศรษฐกิจ' } ];
+            return (
+              <div className="space-y-6">
+                <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2"><Clipboard className="text-blue-600"/> สรุปผลการคัดกรอง</h3>
+                <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-slate-50 border-b"><tr><th className="p-4">ด้าน</th><th className="p-4 text-center">ปกติ</th><th className="p-4 text-center">เสี่ยง</th><th className="p-4 text-center">มีปัญหา</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {criteria.map((c) => (
+                        <tr key={c.key}>
+                          <td className="p-4 font-medium">{c.label}</td>
+                          {['ปกติ', 'เสี่ยง', 'มีปัญหา'].map(opt => (
+                            <td key={opt} className="p-4 text-center"><input type="radio" name={c.key} checked={data.screening[c.key] === opt} onChange={() => onChange('screening', c.key, opt)} className="w-5 h-5 cursor-pointer"/></td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="bg-slate-100 p-6 rounded-xl border border-slate-200 text-center">
+                  <h4 className="font-bold text-slate-700 mb-4">สรุปผลภาพรวม (เพื่อจัดกลุ่ม)</h4>
+                  <div className="flex justify-center gap-4">
+                     {['ปกติ', 'เสี่ยง', 'มีปัญหา'].map(res => (
+                       <button key={res} onClick={() => onChange('screening', 'result', res)} className={`px-6 py-3 rounded-lg border-2 font-bold ${data.screening.result === res ? (res === 'ปกติ' ? 'bg-green-600 text-white border-green-600' : res === 'เสี่ยง' ? 'bg-orange-500 text-white border-orange-500' : 'bg-red-600 text-white border-red-600') : 'bg-white text-slate-400 border-slate-200'}`}>{res}</button>
+                     ))}
+                  </div>
+                </div>
+              </div>
+            );
+        };
+
+        const Input = ({ label, type = "text", value, onChange }) => (
+          <div className="space-y-1"><label className="block text-sm font-medium text-slate-700">{label}</label><input type={type} value={value} onChange={(e) => onChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none" /></div>
+        );
+        const ScoreInput = ({ label, value, onChange }) => (
+          <div className="flex items-center justify-between bg-slate-50 p-3 rounded border border-slate-200"><label className="text-sm font-medium text-slate-700">{label}</label><input type="number" min="0" max="10" value={value} onChange={(e) => onChange(e.target.value)} className="w-16 px-2 py-1 text-center border border-slate-300 rounded focus:ring-blue-500 outline-none" /></div>
+        );
+
+        // Render
+        const root = createRoot(document.getElementById('root'));
+        root.render(React.createElement(App));
+    </script>
+</body>
+</html>
